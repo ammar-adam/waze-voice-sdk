@@ -16,7 +16,6 @@ import json
 import math
 import re
 import shutil
-import subprocess
 import sys
 import urllib.request
 from pathlib import Path
@@ -24,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
-from waze_voice import presets  # noqa: E402
+from waze_voice import media, presets  # noqa: E402
 
 FILM = REPO / "film"
 PUBLIC = FILM / "public"
@@ -114,16 +113,6 @@ def colours() -> dict[str, dict[str, str]]:
     return out
 
 
-def seconds(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return float(out.stdout.strip())
-
-
 def segment(slug: str, beat: str, palette: dict) -> dict:
     source = AUDIO_IN / slug / f"{beat}.mp3"
     if not source.is_file():
@@ -131,7 +120,7 @@ def segment(slug: str, beat: str, palette: dict) -> dict:
     dest = PUBLIC / "audio" / f"{slug}-{beat}.mp3"
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
-    secs = seconds(source)
+    secs = media.duration_seconds(source)
     if slug == "default":
         name, line = "Your GPS", DEFAULT_LINES[beat]
     else:
