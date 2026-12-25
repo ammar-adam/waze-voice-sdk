@@ -26,7 +26,6 @@ from waze_voice.steps import synth  # noqa: E402
 
 # Rough, widely-reported guidance for what different corpus sizes support.
 ZERO_SHOT_MINIMUM = 6.0
-ZERO_SHOT_COMFORTABLE = 30.0
 FINETUNE_MINIMUM = 600.0  # ten minutes
 
 

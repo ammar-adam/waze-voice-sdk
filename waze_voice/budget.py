@@ -260,7 +260,7 @@ def _solve_at(
         # Clamp downward only. Raising to the ladder floor here would silently
         # exceed max_kbps; allocate() rejects a ceiling the ladder cannot honour
         # up front instead.
-        bitrate = min(bitrate, max_kbps) if bitrate > max_kbps else bitrate
+        bitrate = min(bitrate, max_kbps)
 
         solved.append(
             Allocation(

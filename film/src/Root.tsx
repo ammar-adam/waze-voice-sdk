@@ -18,7 +18,6 @@ export const Root: React.FC = () => (
       width={AD.WIDTH}
       height={AD.HEIGHT}
     />
-    {/* TOUGH CROWD (film/runway2/plan.md): one timeline, two frames. */}
     {/* THE GETAWAY, action-chase revision (film/runway4/plan.md): 16:9 full frame only. */}
     <Composition id="Getaway" component={Getaway} durationInFrames={GETAWAY_FRAMES} fps={24} width={1920} height={1080} />
     {CUTS.map((id) => (

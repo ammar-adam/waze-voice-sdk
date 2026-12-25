@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import paths, wazepack
 
 
 def fields_of(cls: type) -> tuple[str, ...]:
@@ -37,7 +37,8 @@ class LoudnessConfig:
     loudness_range: float = 11.0
     # EBU R128 integrated loudness is unreliable on very short material because
     # of the 400 ms block gating. Navigation prompts are routinely 0.8-2.0 s, so
-    # anything under this threshold is matched by RMS instead. See docs/audio-targets.md.
+    # anything under this threshold is padded with silence before measuring,
+    # which the gating then ignores. See docs/audio-targets.md.
     short_clip_seconds: float = 3.0
     # A clip whose measured loudness lands further than this from target after
     # normalization is reported as an outlier.
@@ -124,9 +125,9 @@ class ExportConfig:
 
     # Waze rejects packs over roughly 0.8 MB in aggregate, silently. See
     # waze_voice/wazepack.py.
-    budget_bytes: int = 795_000
+    budget_bytes: int = wazepack.AGGREGATE_BUDGET_BYTES
     # Held back before allocating, for MP3 container and tag overhead.
-    overhead_reserve_bytes: int = 20_000
+    overhead_reserve_bytes: int = wazepack.OVERHEAD_RESERVE_BYTES
     # Allocate against this fraction of the cap rather than the cap itself.
     # Filling the limit works until a voice with slower delivery produces
     # slightly longer clips, and Waze's rejection is a greyed-out share button
