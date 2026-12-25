@@ -21,6 +21,18 @@
       ]
     },
     {
+      "source": "/faces/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400" }
+      ]
+    },
+    {
+      "source": "/audio/(.*\\.mp3)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
       "source": "/api/(.*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex" }
