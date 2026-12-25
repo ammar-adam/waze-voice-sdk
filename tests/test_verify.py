@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from waze_voice import verify, wazepack
+from waze_voice import cli, console, media, verify, wazepack
 
 
 def _tar(members: dict[str, bytes]) -> bytes:
@@ -187,6 +187,16 @@ class RunTests(unittest.TestCase):
             result = self._run()
         self.assertEqual(len(result.unreadable_files), 43)
         self.assertFalse(result.ok)
+
+    def test_missing_ffmpeg_is_not_blamed_on_the_pack(self) -> None:
+        with (
+            mock.patch.object(verify, "run") as ran,
+            mock.patch.object(media, "require_tool", side_effect=media.MediaError("no ffmpeg")),
+            mock.patch.object(console, "error") as said,
+        ):
+            self.assertEqual(cli.main(["verify-upload", "uuid-1"]), 1)
+        ran.assert_not_called()
+        self.assertIn("no ffmpeg", said.call_args.args[0])
 
     def test_only_a_compared_pack_is_said_to_match(self) -> None:
         with mock.patch.object(verify.console, "ok") as said:

@@ -787,6 +787,9 @@ def cmd_quickstart(args: argparse.Namespace, cfg: config_module.PipelineConfig) 
 
 
 def cmd_verify_upload(args: argparse.Namespace, cfg: config_module.PipelineConfig | None) -> int:
+    # Without them every clip would read as unplayable, and a good pack as broken.
+    for tool in ("ffmpeg", "ffprobe"):
+        media.require_tool(tool)
     pack_dir = args.pack_dir
     if pack_dir is None:
         # Default to this pack's own export, which is what you just uploaded.
