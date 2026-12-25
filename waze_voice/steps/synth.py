@@ -112,6 +112,11 @@ def needs_reference_audio(backend: str) -> bool:
 
 
 def is_available(backend: str = "chatterbox") -> tuple[bool, str]:
+    """Report whether a backend can run, and why not when it cannot.
+
+    The orchestrator uses this to skip synthesis with one clear line rather than
+    aborting a whole pipeline run over an optional dependency.
+    """
     if backend in HOSTED_BACKENDS:
         provider = providers.get(backend)
         if not provider.key_present():
@@ -121,11 +126,6 @@ def is_available(backend: str = "chatterbox") -> tuple[bool, str]:
             )
         return True, ""
 
-    """Report whether a backend can run, and why not when it cannot.
-
-    The orchestrator uses this to skip synthesis with one clear line rather than
-    aborting a whole pipeline run over an optional dependency.
-    """
     if backend == "chatterbox":
         if not _module_present("chatterbox"):
             return False, "Chatterbox is not installed (pip install -r requirements-tts.txt)"
@@ -605,6 +605,9 @@ def run(
     # for a step that cannot run anyway.
     available, reason = is_available(backend)
     if not available:
+        if backend in HOSTED_BACKENDS:
+            # Nothing to install: the reason already names the key to set.
+            raise SystemExit(f"{reason}.")
         raise SystemExit(
             f"{reason}.\n" + (_COQUI_HINT if backend in ("xtts", "finetuned") else _CHATTERBOX_HINT)
         )
@@ -710,9 +713,7 @@ def prepare_dataset(
 
     rows: list[tuple[str, str, str]] = []
     for phrase in inventory:
-        for candidate in takes.find_all(phrase.id):
-            if candidate.origin != "processed":
-                continue
+        for candidate in takes.find_in(source_dir, phrase.id):
             name = candidate.path.stem
             shutil.copy2(candidate.path, wavs_dir / f"{name}.wav")
             rows.append((name, phrase.speech_text, phrase.speech_text))
