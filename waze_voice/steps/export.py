@@ -269,6 +269,21 @@ def _fmt_kb(value: int) -> str:
     return f"{value / 1000:.1f} kB"
 
 
+def _voice_used(preset: presets_module.Preset, config: PipelineConfig) -> tuple[str, str, bool]:
+    """The provider and voice that spoke this pack, and whether it is licensed.
+
+    A preset can be built with another voice (``--provider``, ``--voice``), so
+    its own voice is only the default. Only a public-domain preset on its own
+    catalogue voice may claim a licensed voice that clones nobody; the
+    in-copyright presets name community models that do the opposite.
+    """
+    provider, voice = preset.provider, preset.voice
+    if config.synth.voice:
+        provider, voice = config.synth.backend, config.synth.voice
+    own = (provider, voice) == (preset.provider, preset.voice)
+    return provider, voice, preset.rights.public_domain and own
+
+
 def _checklist(result: ExportResult, config: PipelineConfig) -> str:
     plan = result.plan
     assert plan is not None
@@ -283,16 +298,24 @@ def _checklist(result: ExportResult, config: PipelineConfig) -> str:
     if result.preset is not None:
         preset = result.preset
         rights = preset.rights
+        provider, voice, licensed = _voice_used(preset, config)
+        if licensed:
+            voice_lines = [
+                f"- Generated from the licensed `{provider}` voice "
+                f"`{voice}` with written delivery direction.",
+                "- **Not a clone of any voice performance.**",
+            ]
+        else:
+            voice_lines = [f"- Generated with the `{provider}` voice `{voice}`."]
         lines += [
             f"## Voice: {preset.label}",
             "",
             preset.description,
             "",
             f"- Source work: **{rights.attribution}**",
+            f"- Rights status: **{rights.status}**",
             f"- Public domain basis: {rights.pd_basis}",
-            f"- Generated from the licensed `{preset.provider}` voice "
-            f"`{preset.voice}` with written delivery direction.",
-            "- **Not a clone of any voice performance.**",
+            *voice_lines,
             "",
             "### Covered",
             "",
@@ -524,13 +547,22 @@ def _readme(result: ExportResult, config: PipelineConfig) -> str:
     plan = result.plan
     assert plan is not None
     if result.preset is not None:
-        voice_line = (
-            f"**{result.preset.label}** - an original interpretation of the character "
-            f"as written in {result.preset.rights.attribution}, generated from the "
-            f"licensed `{result.preset.provider}` voice `{result.preset.voice}` with "
-            f"delivery direction. Not a clone of any performance. Full rights detail "
-            f"is in {CHECKLIST_NAME}."
-        )
+        preset = result.preset
+        provider, voice, licensed = _voice_used(preset, config)
+        if licensed:
+            voice_line = (
+                f"**{preset.label}** - an original interpretation of the character "
+                f"as written in {preset.rights.attribution}, generated from the "
+                f"licensed `{provider}` voice `{voice}` with "
+                f"delivery direction. Not a clone of any performance. Full rights detail "
+                f"is in {CHECKLIST_NAME}."
+            )
+        else:
+            voice_line = (
+                f"**{preset.label}** - after {preset.rights.attribution} "
+                f"({preset.rights.status}), generated with the `{provider}` voice "
+                f"`{voice}`. Read the rights detail in {CHECKLIST_NAME} before sharing."
+            )
     else:
         voice_line = "Built from your own source media or chosen voice."
     return f"""# Voice pack export
@@ -566,6 +598,9 @@ link. See `LEGAL.md` in the repository root.
 def _pack_manifest(result: ExportResult, config: PipelineConfig) -> dict:
     plan = result.plan
     assert plan is not None
+    provider, voice, licensed = (
+        _voice_used(result.preset, config) if result.preset is not None else ("", "", False)
+    )
     return {
         "schema_version": 2,
         "generator": "waze-voice-sdk",
@@ -578,10 +613,13 @@ def _pack_manifest(result: ExportResult, config: PipelineConfig) -> dict:
             {
                 "name": result.preset.name,
                 "label": result.preset.label,
-                "provider": result.preset.provider,
-                "voice": result.preset.voice,
-                "cloned_performance": False,
+                "provider": provider,
+                "voice": voice,
+                # null when nobody can vouch for it, which is every voice other
+                # than a public-domain preset's own licensed one.
+                "cloned_performance": False if licensed else None,
                 "rights": {
+                    "status": result.preset.rights.status,
                     "source_work": result.preset.rights.source_work,
                     "author": result.preset.rights.author,
                     "year": result.preset.rights.year,
@@ -789,10 +827,17 @@ def run(
     _write_docs(result, config, export_dir)
 
     if result.over_budget:
-        console.error(
-            f"Pack is {_fmt_kb(-plan.headroom_bytes)} over Waze's budget. "
-            "Uploading it will be rejected silently."
-        )
+        if plan.fits:
+            console.error(
+                f"Pack is only {_fmt_kb(plan.headroom_bytes)} under Waze's budget, at "
+                f"{plan.utilisation * 100:.1f}%. Above {plan.fail_above_utilisation * 100:.0f}% "
+                "is too close to the cap to ship."
+            )
+        else:
+            console.error(
+                f"Pack is {_fmt_kb(-plan.headroom_bytes)} over Waze's budget. "
+                "Uploading it will be rejected silently."
+            )
         console.detail(f"See {GUIDE_NAME} for what to cut.")
     if result.encode_failures:
         console.bullets(
@@ -805,7 +850,10 @@ def run(
             [f"{phrase.waze_filename}: {phrase.label}" for phrase in result.missing_core],
         )
         if not allow_missing:
-            console.warn("Re-run with --allow-missing to build an incomplete pack anyway.")
+            console.warn(
+                "The pack was written without them. Pass --allow-missing to accept that "
+                "and exit successfully."
+            )
 
     return result
 
