@@ -4,17 +4,13 @@ No API calls. A preview that costs a request per tap is a bill that scales with
 virality, and these are the same files a driver hears, which is the honest
 thing to preview anyway.
 
-Beat 1 is two files joined the way Waze joins them, so it doubles as the
-stitching test: if a character's distance clip ends badly against its maneuver
-clip, this is where you hear it.
-
-Imperial, matching the film and the North American launch.
+Each preview is one of the pack's own files, copied unchanged.
 """
 
 from __future__ import annotations
 
 import json
-import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -30,9 +26,9 @@ VOICES = REPO / "site" / "voices.json"
 # plain by design (docs/presets.md), so they are the least characterful thing
 # a voice says and the worst thing to audition it on.
 CLIPS = [
-    ("start", ["start_drive_1"]),
-    ("reroute", ["reroute_chime"]),
-    ("arrive", ["arrived"]),
+    ("start", "start_drive_1"),
+    ("reroute", "reroute_chime"),
+    ("arrive", "arrived"),
 ]
 
 MIN_SECONDS = 0.8
@@ -40,45 +36,8 @@ MAX_SECONDS = 8.0
 SILENT_LUFS = -60.0
 
 
-def concat(parts: list[Path], destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if len(parts) == 1:
-        destination.write_bytes(parts[0].read_bytes())
-        return
-    listing = destination.with_suffix(".txt")
-    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(listing),
-            "-c",
-            "copy",
-            str(destination),
-        ],
-        check=True,
-    )
-    listing.unlink()
-
-
-def duration(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return float(out.stdout.strip() or 0)
-
-
 def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
     voices = json.loads(VOICES.read_text(encoding="utf-8"))["voices"]
     filenames = {p.id: p.waze_filename for p in phrases.load()}
     problems: list[str] = []
@@ -89,22 +48,22 @@ def main() -> int:
         slug = voice["slug"]
         pack = REPO / "packs" / voice["preset"] / "audio" / "export" / "pack"
         preset = presets.load(voice["preset"])
-        for label, ids in CLIPS:
-            parts = [pack / filenames[i] for i in ids]
-            if any(not p.is_file() for p in parts):
+        for label, phrase_id in CLIPS:
+            source = pack / filenames[phrase_id]
+            if not source.is_file():
                 problems.append(f"{slug}/{label}: source clip missing")
                 continue
             dest = OUT / f"{slug}-{label}.mp3"
-            concat(parts, dest)
+            shutil.copyfile(source, dest)
 
-            secs = duration(dest)
+            secs = media.duration_seconds(dest)
             try:
                 lufs = media.measure_loudness(
                     dest, target_lufs=-16.0, true_peak_db=-1.5, loudness_range=11.0
                 ).integrated_lufs
             except media.MediaError:
                 lufs = -99.0
-            said = " ".join(preset.lines[i] for i in ids)
+            said = preset.lines[phrase_id]
             said_by.setdefault(slug, {})[label] = said
             print(f"{slug:16} {label:9} {secs:5.1f} {lufs:7.1f}  {said[:44]}")
 

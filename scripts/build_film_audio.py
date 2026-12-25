@@ -105,16 +105,6 @@ def concat(parts: list[Path], destination: Path) -> Path:
     return destination
 
 
-def duration(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return float(out.stdout.strip() or 0)
-
-
 def cut_pack(name: str, filenames: dict[str, str]) -> list[dict]:
     """The three beats for one character, from its exported pack."""
     pack = REPO / "packs" / name / "audio" / "export" / "pack"
@@ -133,7 +123,7 @@ def cut_pack(name: str, filenames: dict[str, str]) -> list[dict]:
                 "beat": label,
                 "said": " ".join(preset.lines[i] for i in ids),
                 "file": dest.relative_to(REPO).as_posix(),
-                "secs": duration(dest),
+                "secs": media.duration_seconds(dest),
             }
         )
     return rows
@@ -152,7 +142,7 @@ def make_default(model: str, folder: str) -> list[dict]:
                 "beat": label,
                 "said": text,
                 "file": dest.relative_to(REPO).as_posix(),
-                "secs": duration(dest),
+                "secs": media.duration_seconds(dest),
             }
         )
     return rows

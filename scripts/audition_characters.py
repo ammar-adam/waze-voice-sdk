@@ -105,10 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Set {env} first. {signup}")
         return 1
 
-    chosen = {args.only: CHARACTERS[args.only]} if args.only else CHARACTERS
     if args.only and args.only not in CHARACTERS:
         print(f"Unknown character. Try: {', '.join(CHARACTERS)}")
         return 1
+    chosen = {args.only: CHARACTERS[args.only]} if args.only else CHARACTERS
 
     for name, spec in chosen.items():
         console.step(name)
@@ -146,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
             voicelab.write_previews(previews, OUT, f"{args.provider}-{name}")
 
     print(f"\nPreviews in {OUT}")
-    print("Pick one, then save it as a real voice with voicelab.save_design().")
+    save = "save_hume" if args.provider == "hume" else "save_design"
+    print(f"Pick one, then save it as a real voice with voicelab.{save}().")
     return 0
 
 

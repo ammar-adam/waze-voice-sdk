@@ -11,13 +11,14 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 import fixtures
 
 from waze_voice import config as config_module
-from waze_voice import console, media, paths, wazepack
+from waze_voice import console, media, paths, presets, wazepack
 from waze_voice import manifest as manifest_module
 from waze_voice.steps import clean, export, extract, normalize, qa, validate
 
@@ -382,6 +383,75 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue((export_dir / export.GUIDE_NAME).is_file())
         self.assertTrue((export_dir / export.MANIFEST_NAME).is_file())
         self.assertTrue((export_dir / export.README_NAME).is_file())
+
+    def _paperwork(self, preset_name: str, **synth_options: str) -> tuple[str, dict]:
+        config = replace(self.config, synth=replace(self.config.synth, **synth_options))
+        target = self.audio_root / "export-preset"
+        export.run(
+            config=config,
+            phrases_path=self.phrases_path,
+            export_dir=target,
+            allow_missing=True,
+            preset=presets.load(preset_name),
+        )
+        text = "\n".join(
+            (target / name).read_text(encoding="utf-8")
+            for name in (export.CHECKLIST_NAME, export.README_NAME)
+        )
+        manifest = json.loads((target / export.MANIFEST_NAME).read_text(encoding="utf-8"))
+        return text, manifest["preset"]
+
+    def test_an_in_copyright_pack_does_not_claim_a_licensed_voice(self) -> None:
+        """Almost every preset names a public voice model, and its own rights
+        block says so. The paperwork used to promise the opposite above it."""
+        text, manifest = self._paperwork("shrek")
+        for claim in ("licensed `", "Not a clone"):
+            self.assertNotIn(claim, text)
+        self.assertIn("in-copyright", text)
+        self.assertIn("presented as a clone", text)
+        self.assertIsNone(manifest["cloned_performance"])
+
+    def test_a_public_domain_pack_keeps_its_claims(self) -> None:
+        text, manifest = self._paperwork("pooh")
+        self.assertIn("Not a clone of any voice performance", text)
+        self.assertIs(manifest["cloned_performance"], False)
+
+    def test_a_public_domain_pack_on_another_voice_names_that_voice(self) -> None:
+        text, manifest = self._paperwork("pooh", backend="fish", voice="a-community-model")
+        self.assertNotIn("Not a clone", text)
+        self.assertIn("`fish` voice `a-community-model`", text)
+        self.assertEqual(manifest["provider"], "fish")
+
+    def _budget_error(self, share_of_cap: float) -> str:
+        """Export against a cap the pack fills to ``share_of_cap``."""
+        cap = int(self.export_result.total_bytes / share_of_cap)
+        # A target of 1.0 and no reserve stop the allocator shrinking the pack.
+        budget = replace(
+            self.config.export,
+            budget_bytes=cap,
+            overhead_reserve_bytes=0,
+            target_utilisation=1.0,
+            fail_above_utilisation=0.5,
+            min_kbps=self.config.export.max_kbps if share_of_cap > 1 else 24,
+        )
+        with mock.patch.object(console, "error") as said:
+            result = export.run(
+                config=replace(self.config, export=budget),
+                phrases_path=self.phrases_path,
+                export_dir=self.audio_root / "export-budget",
+                allow_missing=True,
+            )
+        self.assertTrue(result.over_budget)
+        return str(said.call_args.args[0])
+
+    def test_a_pack_near_the_cap_is_not_called_over_it(self) -> None:
+        """This printed "Pack is -35.0 kB over Waze's budget"."""
+        message = self._budget_error(0.9)
+        self.assertIn("under Waze's budget", message)
+        self.assertNotIn("-", message.split("under")[0])
+
+    def test_a_pack_over_the_cap_says_by_how_much(self) -> None:
+        self.assertRegex(self._budget_error(4.0), r"Pack is \d+\.\d kB over Waze's budget")
 
     def test_guide_documents_the_confirmed_upload_method(self) -> None:
         text = (paths.export_dir() / export.GUIDE_NAME).read_text(encoding="utf-8")

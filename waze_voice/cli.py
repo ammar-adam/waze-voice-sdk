@@ -31,11 +31,6 @@ PIPELINE_ORDER = ["extract", "clean", "synth", "normalize", "validate", "export"
 # argparse does not export a public type for the object add_subparsers returns.
 SubParsers = argparse._SubParsersAction
 
-# Most commands need a resolved pipeline config. `pack`, `presets` and
-# `verify-upload` do not: they run before one exists, or have nothing to read
-# from it. They keep the shared dispatch signature and take None.
-ConfigOrNone = "config_module.PipelineConfig | None"
-
 
 def _common(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     parser.add_argument(
@@ -112,6 +107,7 @@ def _add_normalize(subparsers: SubParsers) -> None:
         subparsers.add_parser("normalize", help="Loudness-normalize into audio/master.")
     )
     parser.add_argument("--sources", type=Path, help="Source CSV, read for take preferences.")
+    parser.add_argument("--audio-root", type=Path, help="Root audio directory to read clips from.")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--only", nargs="+", metavar="PHRASE_ID")
     parser.add_argument("--lufs", type=float, help="Override the loudness target.")
@@ -121,7 +117,9 @@ def _add_normalize(subparsers: SubParsers) -> None:
 def _add_qa(subparsers: SubParsers) -> None:
     parser = _common(subparsers.add_parser("qa", help="Audition the pack as a route."))
     parser.add_argument("--routes", type=Path)
-    parser.add_argument("--route", dest="route_id", help="Route id. Defaults to the first route.")
+    parser.add_argument(
+        "--route", "--route-id", dest="route_id", help="Route id. Defaults to the first route."
+    )
     parser.add_argument("--master-dir", type=Path)
     parser.add_argument(
         "--render",
@@ -180,7 +178,7 @@ def _add_run(subparsers: SubParsers) -> None:
     parser.add_argument("--no-tts", action="store_true", help="Do not attempt synthesis.")
     parser.add_argument("--backend", choices=synth.BACKENDS, help="Synthesis backend.")
     parser.add_argument("--voice", help="Voice id for a hosted synthesis backend.")
-    parser.add_argument("--preset", help="Character preset. See: wvs presets list")
+    parser.add_argument("--preset", help="Not used by run. Build presets with: wvs quickstart")
     parser.add_argument(
         "--accept-voice-terms",
         action="store_true",
@@ -433,6 +431,7 @@ def cmd_normalize(args: argparse.Namespace, cfg: config_module.PipelineConfig) -
         config=cfg,
         phrases_path=args.phrases,
         sources_path=args.sources,
+        audio_root=args.audio_root,
         output_dir=args.output_dir,
         only=args.only,
         force=args.force,
@@ -508,6 +507,12 @@ def cmd_dataset(args: argparse.Namespace, cfg: config_module.PipelineConfig) -> 
 
 def cmd_run(args: argparse.Namespace, cfg: config_module.PipelineConfig) -> int:
     """Run the pipeline end to end, reporting a summary of what each step did."""
+    if args.preset:
+        console.warn(
+            "run ignores --preset and uses the standard wording. For a character pack: "
+            f"python scripts/wvs.py quickstart --preset {args.preset}"
+        )
+
     steps = list(PIPELINE_ORDER)
     if args.from_step:
         steps = steps[steps.index(args.from_step) :]
@@ -766,7 +771,7 @@ def cmd_quickstart(args: argparse.Namespace, cfg: config_module.PipelineConfig) 
 
     console.step("Done")
     if export_result.over_budget:
-        console.error("Pack is over Waze's size budget. The checklist says what to cut.")
+        console.error("Pack is too big to ship. The checklist says what to cut.")
         return 1
 
     console.info(
@@ -782,6 +787,9 @@ def cmd_quickstart(args: argparse.Namespace, cfg: config_module.PipelineConfig) 
 
 
 def cmd_verify_upload(args: argparse.Namespace, cfg: config_module.PipelineConfig | None) -> int:
+    # Without them every clip would read as unplayable, and a good pack as broken.
+    for tool in ("ffmpeg", "ffprobe"):
+        media.require_tool(tool)
     pack_dir = args.pack_dir
     if pack_dir is None:
         # Default to this pack's own export, which is what you just uploaded.

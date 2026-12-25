@@ -143,6 +143,12 @@ def routes_path() -> Path:
 
 
 def pipeline_config_path() -> Path:
+    """The active pack's audio settings if it has any, otherwise the shared ones."""
+    pack = active_pack()
+    if pack:
+        override = pack_root(pack) / "pipeline.json"
+        if override.is_file():
+            return override
     return config_dir() / "pipeline.json"
 
 

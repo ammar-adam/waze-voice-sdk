@@ -236,25 +236,45 @@ class DegradationTests(unittest.TestCase):
         self.assertIn("Missing, and worth fixing", checklist)
         self.assertIn(fixtures.MISSING_PHRASE[1], checklist)
 
-    def test_no_tts_flag_skips_without_probing(self) -> None:
+    def _run_to_synth(self, *flags: str) -> mock.Mock:
+        """Run the pipeline up to synthesis; returns the availability probe."""
         from waze_voice import cli
 
-        with mock.patch.object(synth, "is_available") as probe:
-            code = cli.main(
-                [
-                    "run",
-                    "--sources",
-                    str(self.sources_path),
-                    "--phrases",
-                    str(self.phrases_path),
-                    "--no-tts",
-                    "--to",
-                    "clean",
-                    "--quiet",
-                ]
-            )
+        command = ["run", "--sources", str(self.sources_path), "--phrases", str(self.phrases_path)]
+        with mock.patch.object(synth, "is_available", return_value=(False, "stubbed")) as probe:
+            code = cli.main([*command, "--to", "synth", "--quiet", *flags])
         self.assertEqual(code, 0)
-        probe.assert_not_called()
+        return probe
+
+    def test_no_tts_flag_skips_without_probing(self) -> None:
+        self._run_to_synth("--no-tts").assert_not_called()
+
+    def test_synthesis_is_probed_without_the_flag(self) -> None:
+        """The control: the test above proves nothing if this range never
+        reaches the synth step."""
+        self._run_to_synth().assert_called_once()
+
+    def test_run_says_that_it_ignores_a_preset(self) -> None:
+        with mock.patch.object(console, "warn") as warned:
+            self._run_to_synth("--no-tts", "--preset", "eeyore")
+        said = " ".join(str(call.args[0]) for call in warned.call_args_list)
+        self.assertIn("quickstart --preset eeyore", said)
+
+    def test_a_missing_api_key_does_not_suggest_installing_a_model(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            self.assertRaises(SystemExit) as caught,
+        ):
+            os.environ.pop("OPENAI_API_KEY", None)
+            synth.run(
+                config=self.config,
+                phrases_path=self.phrases_path,
+                backend="openai",
+                accept_voice_terms=True,
+            )
+        message = str(caught.exception)
+        self.assertIn("OPENAI_API_KEY", message)
+        self.assertNotIn("requirements-tts.txt", message)
 
 
 @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg is required")
@@ -324,6 +344,32 @@ class ForceRegeneratesTests(unittest.TestCase):
         self.assertTrue(
             len(self._gaps(force=True, include_optional=True)) >= len(self._gaps(force=True))
         )
+
+
+class DatasetTests(unittest.TestCase):
+    def test_clips_come_from_the_folder_that_was_named(self) -> None:
+        """--source-dir only ever reached the error message; the clips always
+        came from the default folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            phrases_path = fixtures.make_phrases_json(root / "phrases.json")
+            default, custom = root / "audio" / "processed", root / "mine"
+            for folder, payload in ((default, b"default"), (custom, b"custom")):
+                folder.mkdir(parents=True)
+                (folder / "turn_left__take2.wav").write_bytes(payload)
+
+            for source, expected in ((custom, b"custom"), (None, b"default")):
+                with (
+                    self.subTest(source=source),
+                    mock.patch.dict(os.environ, {paths.AUDIO_ROOT_ENV: str(root / "audio")}),
+                ):
+                    out = synth.prepare_dataset(
+                        phrases_path=phrases_path,
+                        source_dir=source,
+                        destination=root / f"out-{expected.decode()}",
+                    )
+                    clip = out / "wavs" / "turn_left__take2.wav"
+                    self.assertEqual(clip.read_bytes(), expected)
 
 
 class ReferenceAudioTests(unittest.TestCase):

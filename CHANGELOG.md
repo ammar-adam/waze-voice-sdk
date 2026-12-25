@@ -158,6 +158,14 @@ Notable changes. Dates are when the work landed on `main`.
 
 ### Fixed
 
+- **Checks and paperwork that said the wrong thing.** Export no longer calls a
+  community voice licensed or "not a clone"; that wording is kept for the
+  public-domain presets on their own voices. `verify-upload` fails a pack that is
+  mostly silent, has a silent core prompt or holds unplayable files. A pack just
+  under the size cap is no longer reported as over it.
+- **Settings that did nothing.** A pack's own `pipeline.json` is loaded,
+  `dataset --source-dir` reads the folder it is given, and `run --preset` says
+  that it is ignored and points at `quickstart`.
 - **Data loss.** `export --export-dir` cleared its target recursively, so
   pointing it at a directory with anything else in it deleted that too. It now
   refuses to remove files it did not create; `--force` is the explicit opt-out.

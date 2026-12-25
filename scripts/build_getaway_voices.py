@@ -3,7 +3,7 @@
 The action-chase revision (film/runway4/plan.md): Elmo, Cookie Monster,
 Gordon Ramsay, Daffy Duck, Bugs Bunny, one per hard turn.
 
-Same treatment as scripts/build_toughcrowd_voices.py (the phone in the car): trim the
+Same treatment as scripts/build_ad_voices.py (the phone in the car): trim the
 silence at each end, band-limit, a touch of small-room reverb, loudness-match
 to -16 LUFS. Vader keeps his low end (high-pass at 180 Hz instead of 250 Hz).
 Never cut, speed up or pitch-shift a voice: the trim only removes silence
@@ -25,6 +25,10 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from waze_voice import media  # noqa: E402
+
 OUT = REPO / "film" / "public" / "ga" / "voices"
 
 # name -> (pack, phrase id, high-pass Hz)
@@ -47,14 +51,6 @@ def phone(hp: int) -> str:
         f"highpass=f={hp},highpass=f={hp},lowpass=f=7000,lowpass=f=7000,"
         "aecho=0.85:0.6:14|27:0.12|0.07,loudnorm=I=-16:TP=-2:LRA=7"
     )
-
-
-def seconds(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True, check=True,
-    )  # fmt: skip
-    return float(out.stdout.strip())
 
 
 def main() -> int:
@@ -95,8 +91,8 @@ def main() -> int:
             "phrase_id": phrase,
             "text": text,
             "transcript": " ".join(w["w"] for w in words),
-            "source_seconds": round(seconds(src), 3),
-            "seconds": round(seconds(dest), 3),
+            "source_seconds": round(media.duration_seconds(src), 3),
+            "seconds": round(media.duration_seconds(dest), 3),
             "words": words,
         }
         (OUT / f"{name}.json").write_text(json.dumps(info, indent=1), encoding="utf-8")

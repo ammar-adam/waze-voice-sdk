@@ -32,7 +32,7 @@ class ClipCandidate:
         return self.origin == "synthesized"
 
 
-def _candidates_in(directory: Path, phrase_id: str) -> list[ClipCandidate]:
+def find_in(directory: Path, phrase_id: str) -> list[ClipCandidate]:
     """Every file in ``directory`` that belongs to ``phrase_id``, exactly matched."""
     if not directory.is_dir():
         return []
@@ -74,7 +74,7 @@ def find(
     audio_root = audio_root or paths.audio_root()
 
     for directory_name in SEARCH_ORDER:
-        candidates = _candidates_in(audio_root / directory_name, phrase_id)
+        candidates = find_in(audio_root / directory_name, phrase_id)
         if not candidates:
             continue
 
@@ -93,7 +93,7 @@ def find_all(phrase_id: str, *, audio_root: Path | None = None) -> list[ClipCand
     audio_root = audio_root or paths.audio_root()
     results: list[ClipCandidate] = []
     for directory_name in SEARCH_ORDER:
-        results.extend(_candidates_in(audio_root / directory_name, phrase_id))
+        results.extend(find_in(audio_root / directory_name, phrase_id))
     return results
 
 

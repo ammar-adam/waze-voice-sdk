@@ -20,6 +20,10 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+
+from waze_voice import media  # noqa: E402
+
 OUT = REPO / "film" / "voices"
 
 # ad name -> (pack, [phrase ids in order])
@@ -38,16 +42,6 @@ PHONE = (
     "highpass=f=250,highpass=f=250,lowpass=f=7000,lowpass=f=7000,"
     "aecho=0.85:0.6:14|27:0.12|0.07,loudnorm=I=-16:TP=-2:LRA=7"
 )
-
-
-def seconds(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return float(out.stdout.strip())
 
 
 def main() -> int:
@@ -72,7 +66,7 @@ def main() -> int:
              "-af", f"{PHONE},aresample=48000", "-ac", "1", str(phone)],
             check=True,
         )  # fmt: skip
-        print(f"{name:8} {seconds(clean):.2f}s  {' + '.join(phrase_ids)}")
+        print(f"{name:8} {media.duration_seconds(clean):.2f}s  {' + '.join(phrase_ids)}")
     return 0
 
 
