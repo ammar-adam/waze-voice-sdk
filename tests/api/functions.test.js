@@ -159,6 +159,26 @@ test('track counts two people as two visitors, one person once', async () => {
   assert.equal(redis.data.get('stats:uv:all').size, 2);
 });
 
+test('track sends the once-a-day commands only on a visitor\'s first event', async () => {
+  const redis = fakeRedis();
+  connect(redis);
+  const track = load('tally.js');
+  const body = {event: 'pageview', page: '/index'};
+  const sent = async (ip) => {
+    const before = redis.calls.length;
+    assert.equal((await call(track, {body, ip})).code, 204);
+    return redis.calls.slice(before).flat().map((c) => c[0]);
+  };
+  const once = ['PFADD', 'SET'];
+  const first = await sent('203.0.113.1');
+  assert.deepEqual(first.filter((c) => once.includes(c)), ['PFADD', 'PFADD', 'SET']);
+  const second = await sent('203.0.113.1');
+  assert.deepEqual(second, ['INCR', 'EXPIRE', 'INCR', 'EXPIRE', 'HINCRBY', 'HINCRBY', 'HINCRBY', 'HINCRBY']);
+  // A new visitor later in the day is still a first event.
+  assert.equal((await sent('203.0.113.2')).filter((c) => c === 'PFADD').length, 2);
+  assert.equal(redis.data.get('stats:total').get('pageview'), 3);
+});
+
 test('track refuses anything off the list', async () => {
   const redis = fakeRedis();
   connect(redis);

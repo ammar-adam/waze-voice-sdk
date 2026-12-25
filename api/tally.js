@@ -129,14 +129,20 @@ module.exports = async (req, res) => {
       return;
     }
     const day = KEY.day(date);
+    // Visitor sets, their expiries and the start date only change on a
+    // visitor's first event of the day, so later events skip those commands.
+    // The rate keys above keep their EXPIRE every time: without it, one failed
+    // request could leave a visitor's key behind for good.
     await redis([
       ...counted.fields.map((f) => ['HINCRBY', KEY.total, f, '1']),
       ...counted.fields.map((f) => ['HINCRBY', day, f, '1']),
-      ['EXPIRE', day, DAY_TTL],
-      ['PFADD', KEY.visitors, person],
-      ['PFADD', KEY.visitorsOn(date), hash(ip, ua, date)],
-      ['EXPIRE', KEY.visitorsOn(date), DAY_TTL],
-      ['SET', KEY.since, date, 'NX'],
+      ...(count === 1 ? [
+        ['EXPIRE', day, DAY_TTL],
+        ['PFADD', KEY.visitors, person],
+        ['PFADD', KEY.visitorsOn(date), hash(ip, ua, date)],
+        ['EXPIRE', KEY.visitorsOn(date), DAY_TTL],
+        ['SET', KEY.since, date, 'NX'],
+      ] : []),
     ]);
     res.status(204).end();
   } catch (e) {
