@@ -89,6 +89,17 @@ class VerdictTests(unittest.TestCase):
         """Three of eleven real packs ship TickerPoints deliberately silent."""
         self.assertTrue(self._result(silent_files=["TickerPoints.mp3"]).ok)
 
+    def test_a_silent_core_prompt_fails_the_pack(self) -> None:
+        names = sorted(wazepack.VALID_FILENAMES)
+        self.assertFalse(self._result(remote_files=names, silent_files=["TurnLeft.mp3"]).ok)
+
+    def test_one_silent_optional_prompt_does_not(self) -> None:
+        names = sorted(wazepack.VALID_FILENAMES)
+        self.assertTrue(self._result(remote_files=names, silent_files=["Seventh.mp3"]).ok)
+
+    def test_an_unreadable_clip_fails_the_pack(self) -> None:
+        self.assertFalse(self._result(unreadable_files=["TickerPoints.mp3"]).ok)
+
 
 class RunTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -167,6 +178,27 @@ class RunTests(unittest.TestCase):
         ):
             result = self._run()
         self.assertEqual(len(result.silent_files), 43)
+        self.assertFalse(result.ok, "a pack of placeholders must not verify")
+
+    def test_a_pack_of_unreadable_clips_does_not_verify(self) -> None:
+        with mock.patch.object(
+            verify.media, "measure_loudness", side_effect=verify.media.MediaError("junk")
+        ):
+            result = self._run()
+        self.assertEqual(len(result.unreadable_files), 43)
+        self.assertFalse(result.ok)
+
+    def test_only_a_compared_pack_is_said_to_match(self) -> None:
+        with mock.patch.object(verify.console, "ok") as said:
+            self._run()
+            alone = said.call_args.args[0]
+            with tempfile.TemporaryDirectory() as tmp:
+                for name, payload in self.members.items():
+                    (Path(tmp) / name).write_bytes(payload)
+                self._run(Path(tmp))
+            compared = said.call_args.args[0]
+        self.assertNotIn("matches", alone)
+        self.assertIn("matches", compared)
 
 
 if __name__ == "__main__":

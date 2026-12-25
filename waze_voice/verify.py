@@ -26,8 +26,9 @@ DOWNLOAD_TIMEOUT = 120
 
 # A clip this quiet is a placeholder, not a prompt. Three of eleven real packs
 # ship TickerPoints deliberately silent, so silence alone is not a failure; a
-# pack that is mostly silence is.
+# pack that is mostly silence is, and so is one silent core instruction.
 SILENT_LUFS = -60.0
+SILENT_BY_DESIGN = "TickerPoints.mp3"
 
 
 @dataclass
@@ -38,10 +39,17 @@ class VerifyResult:
     unknown_files: list[str] = field(default_factory=list)
     missing_core: list[str] = field(default_factory=list)
     silent_files: list[str] = field(default_factory=list)
+    unreadable_files: list[str] = field(default_factory=list)
     size_mismatches: list[str] = field(default_factory=list)
     only_local: list[str] = field(default_factory=list)
     only_remote: list[str] = field(default_factory=list)
     compared_against_local: bool = False
+
+    @property
+    def too_silent(self) -> bool:
+        """A core prompt says nothing, or most of the pack does."""
+        silent = set(self.silent_files) - {SILENT_BY_DESIGN}
+        return bool(silent & wazepack.core_filenames()) or len(silent) * 2 > len(self.remote_files)
 
     @property
     def ok(self) -> bool:
@@ -51,6 +59,8 @@ class VerifyResult:
             and not self.missing_core
             and not self.size_mismatches
             and not self.only_local
+            and not self.unreadable_files
+            and not self.too_silent
         )
 
 
@@ -121,7 +131,7 @@ def run(uuid: str, *, local_pack: Path | None = None) -> VerifyResult:
                     path, target_lufs=-16.0, true_peak_db=-1.5, loudness_range=11.0
                 )
             except media.MediaError:
-                result.silent_files.append(f"{path.name} (unreadable)")
+                result.unreadable_files.append(path.name)
                 continue
             if loudness.integrated_lufs <= SILENT_LUFS:
                 result.silent_files.append(path.name)
@@ -156,6 +166,7 @@ def _report(result: VerifyResult) -> None:
             ("Downloaded", f"{result.downloaded_bytes / 1000:.1f} kB"),
             ("Files", f"{len(result.remote_files)} / {len(wazepack.VALID_FILENAMES)}"),
             ("Silent clips", str(len(result.silent_files))),
+            ("Unreadable clips", str(len(result.unreadable_files))),
             (
                 "Compared to local",
                 "yes" if result.compared_against_local else "no (pass --pack-dir)",
@@ -170,6 +181,7 @@ def _report(result: VerifyResult) -> None:
         "Silent clips. Expected for TickerPoints; anywhere else means a placeholder survived",
         result.silent_files,
     )
+    console.bullets("Clips that are not playable audio", result.unreadable_files)
     console.bullets(
         "Built locally but NOT in the live pack (the upload dropped these)",
         result.only_local,
@@ -185,7 +197,11 @@ def _report(result: VerifyResult) -> None:
 
     console.info("")
     if result.ok:
-        console.ok("Verified. The live pack matches what you uploaded.")
+        if result.compared_against_local:
+            console.ok("Verified. The live pack matches what you uploaded.")
+        else:
+            console.ok("Verified. The live pack is complete and audible.")
+            console.detail("Not compared with a local build; pass --pack-dir to do that.")
         console.detail(f"Share link: {wazepack.SHARE_LINK_TEMPLATE.format(uuid=result.uuid)}")
         console.detail("Treat that UUID as a secret: anyone holding it can download the pack.")
     else:
