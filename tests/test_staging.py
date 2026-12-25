@@ -20,6 +20,7 @@ for entry in (str(ROOT), str(ROOT / "scripts")):
         sys.path.insert(0, entry)
 
 import build_all  # noqa: E402
+import ship_roster  # noqa: E402
 import stage_for_upload  # noqa: E402
 
 from waze_voice import wazepack  # noqa: E402
@@ -216,6 +217,42 @@ class PlaceholderKeyTests(unittest.TestCase):
     def test_catalogue_uses_the_presets_own_provider(self) -> None:
         results = self._results({"OPENAI_API_KEY": "sk-proj-" + "a" * 40}, ["--catalogue"])
         self.assertEqual(results["pooh"], "built")
+
+
+class RosterResumeTests(unittest.TestCase):
+    """An interrupted roster build must not pay again for clips it has."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.audio = root / "packs" / "elmo" / "audio"
+        (self.audio / "synthesized").mkdir(parents=True)
+        self.preset = root / "presets" / "elmo.json"
+        self.preset.parent.mkdir()
+        self.preset.write_text("{}", encoding="utf-8")
+        os.utime(self.preset, (1000, 1000))
+        patcher = mock.patch.object(stage_for_upload, "REPO", root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _clips(self, count: int) -> None:
+        for n in range(count):
+            clip = self.audio / "synthesized" / f"{n}.mp3"
+            clip.write_bytes(b"ID3")
+            os.utime(clip, (2000, 2000))
+
+    def test_an_empty_pack_is_built_in_full(self) -> None:
+        self.assertTrue(ship_roster.needs_full_rebuild("elmo", self.audio))
+
+    def test_existing_clips_are_kept_when_a_few_are_missing(self) -> None:
+        self._clips(42)
+        self.assertFalse(ship_roster.needs_full_rebuild("elmo", self.audio))
+
+    def test_a_changed_preset_still_rebuilds_a_partial_pack(self) -> None:
+        self._clips(42)
+        os.utime(self.preset, (3000, 3000))
+        self.assertTrue(ship_roster.needs_full_rebuild("elmo", self.audio))
 
 
 class FishRoutingTests(unittest.TestCase):
