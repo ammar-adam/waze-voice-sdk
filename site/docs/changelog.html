@@ -244,6 +244,14 @@
 </ul>
 <h3 id="fixed">Fixed</h3>
 <ul>
+<li><strong>Checks and paperwork that said the wrong thing.</strong> Export no longer calls a
+  community voice licensed or "not a clone"; that wording is kept for the
+  public-domain presets on their own voices. <code>verify-upload</code> fails a pack that is
+  mostly silent, has a silent core prompt or holds unplayable files. A pack just
+  under the size cap is no longer reported as over it.</li>
+<li><strong>Settings that did nothing.</strong> A pack's own <code>pipeline.json</code> is loaded,
+  <code>dataset --source-dir</code> reads the folder it is given, and <code>run --preset</code> says
+  that it is ignored and points at <code>quickstart</code>.</li>
 <li><strong>Data loss.</strong> <code>export --export-dir</code> cleared its target recursively, so
   pointing it at a directory with anything else in it deleted that too. It now
   refuses to remove files it did not create; <code>--force</code> is the explicit opt-out.</li>
