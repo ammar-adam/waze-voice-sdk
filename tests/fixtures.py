@@ -178,6 +178,22 @@ def make_phrases_json(destination: Path) -> Path:
     return destination
 
 
+def make_phrases_subset(destination: Path, phrase_ids: list[str]) -> Path:
+    """The shipped inventory cut down to a few prompts, in shipped order.
+
+    For tests that need a real quickstart build but not all 43 clips of one:
+    every clip costs a dozen ffmpeg processes.
+    """
+    source = Path(__file__).resolve().parent.parent / "config" / "phrases.json"
+    data = json.loads(source.read_text(encoding="utf-8"))
+    data["phrases"] = [entry for entry in data["phrases"] if entry["id"] in phrase_ids]
+    if len(data["phrases"]) != len(phrase_ids):
+        raise ValueError(f"unknown phrase id in {phrase_ids}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return destination
+
+
 def make_routes_json(destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     data = {

@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import fixtures
+
 from waze_voice import config as config_module
 from waze_voice import console, media, paths, preflight, presets, providers
 from waze_voice.steps import export, synth
@@ -118,6 +120,11 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(report.ok, "a missing key must not fail pre-flight")
 
 
+# Short, ordinary prompts. Enough to measure size and drift on a real build
+# without rendering all 43 clips in every test.
+FEW_PROMPTS = ["turn_left", "turn_right", "keep_left", "keep_right", "exit_left", "exit_right"]
+
+
 @unittest.skipUnless(HAVE_FFMPEG, "ffmpeg is required")
 class MeasuredSizeTests(unittest.TestCase):
     """The build reports measured bytes; pre-flight reports an estimate."""
@@ -139,8 +146,14 @@ class MeasuredSizeTests(unittest.TestCase):
         console.set_quiet(False)
         self.tmp.cleanup()
 
-    def _build(self, seconds: float, preset_name: str = "tigger"):
+    def _build(self, seconds: float, *, few: bool = True):
+        """Build a pack of identical clips; ``few=False`` builds all 43."""
         from waze_voice import cli
+
+        command = ["quickstart", "--preset", "tigger", "--quiet"]
+        if few:
+            subset = fixtures.make_phrases_subset(self.root / "phrases.json", FEW_PROMPTS)
+            command += ["--phrases", str(subset)]
 
         audio = _mp3_bytes(seconds)
         with (
@@ -148,7 +161,7 @@ class MeasuredSizeTests(unittest.TestCase):
             mock.patch.object(providers, "_request", return_value=audio),
             mock.patch.object(synth, "check_consent", return_value=None),
         ):
-            code = cli.main(["quickstart", "--preset", preset_name, "--quiet"])
+            code = cli.main(command)
         manifest = json.loads(
             (paths.export_dir() / export.MANIFEST_NAME).read_text(encoding="utf-8")
         )
@@ -183,8 +196,9 @@ class MeasuredSizeTests(unittest.TestCase):
         self.assertLess(abs(drift), 1.0, "estimate should be in the right ballpark")
 
     def test_build_stays_within_the_target_for_a_normal_voice(self) -> None:
-        code, manifest = self._build(1.1)
+        code, manifest = self._build(1.1, few=False)
         self.assertEqual(code, 0)
+        self.assertEqual(len(manifest["clips"]), 43)
         self.assertEqual(manifest["budget"]["verdict"], "ok")
         self.assertLessEqual(
             manifest["budget"]["utilisation"], self.config.export.target_utilisation
@@ -198,6 +212,7 @@ class MeasuredSizeTests(unittest.TestCase):
         from waze_voice import cli
 
         audio = _mp3_bytes(1.1)
+        subset = fixtures.make_phrases_subset(self.root / "phrases.json", FEW_PROMPTS)
         tiny = config_module.load()
         with (
             mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk"}, clear=False),
@@ -214,12 +229,14 @@ class MeasuredSizeTests(unittest.TestCase):
                     clean=tiny.clean,
                     synth=tiny.synth,
                     # A cap so small that any real pack blows straight past it.
-                    export=config_module.ExportConfig(budget_bytes=40_000),
+                    export=config_module.ExportConfig(budget_bytes=6_000),
                     qa=tiny.qa,
                 ),
             ),
         ):
-            code = cli.main(["quickstart", "--preset", "eeyore", "--quiet"])
+            code = cli.main(
+                ["quickstart", "--preset", "eeyore", "--phrases", str(subset), "--quiet"]
+            )
         self.assertEqual(code, 1, "an oversized pack must not report success")
 
 
