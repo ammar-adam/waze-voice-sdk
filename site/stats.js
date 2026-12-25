@@ -149,6 +149,7 @@
       row.appendChild(node("span", "rank", String(i + 1)));
       var face = node("span", "face");
       var img = document.createElement("img");
+      img.loading = "lazy"; // set before src, or the fetch has already started
       img.src = "faces/" + c.slug + ".svg";
       img.alt = "";
       img.width = 64; img.height = 64;

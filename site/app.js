@@ -318,7 +318,7 @@
     var node = el(
       '<li class="voice" id="' + voice.slug + '">' +
         '<div class="stage" aria-hidden="true">' +
-          '<img class="face" alt="" width="160" height="160" src="faces/' + voice.slug + '.svg">' +
+          '<img class="face" alt="" width="160" height="160" loading="lazy" src="faces/' + voice.slug + '.svg">' +
           '<span class="tag">' + escapeHtml(voice.name) + "</span>" +
         "</div>" +
         '<button class="peek" type="button" aria-expanded="false" aria-label="Show ' +

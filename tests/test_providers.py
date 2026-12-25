@@ -20,6 +20,8 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
+import fixtures
+
 from waze_voice import config as config_module
 from waze_voice import console, media, paths, providers
 from waze_voice.steps import synth
@@ -431,6 +433,12 @@ class QuickstartTests(unittest.TestCase):
         console.set_quiet(False)
         self.tmp.cleanup()
 
+    def _few(self, *phrase_ids: str) -> list[str]:
+        """A quickstart command for just these prompts."""
+        subset = fixtures.make_phrases_subset(self.root / "phrases.json", list(phrase_ids))
+        command = ["quickstart", "--provider", "openai", "--voice", "nova", "--quiet"]
+        return [*command, "--phrases", str(subset)]
+
     def test_quickstart_builds_a_valid_pack_from_nothing(self) -> None:
         from waze_voice import cli, wazepack
         from waze_voice.steps import export
@@ -477,7 +485,7 @@ class QuickstartTests(unittest.TestCase):
             mock.patch.object(providers, "_request", return_value=self.audio),
             mock.patch.object(synth, "check_consent", return_value=None),
         ):
-            cli.main(["quickstart", "--provider", "openai", "--voice", "nova", "--quiet"])
+            cli.main(self._few("turn_left", "turn_right"))
 
         build = manifest_module.Manifest.load()
         record = build.get("turn_left")
@@ -485,6 +493,42 @@ class QuickstartTests(unittest.TestCase):
         assert record is not None
         self.assertEqual(record.origin, manifest_module.ORIGIN_SYNTHESIZED)
         self.assertEqual(record.synth_backend, "openai")
+
+    def test_a_retaken_clip_reaches_the_pack(self) -> None:
+        """Replacing a synthesized clip and re-exporting has to change the pack.
+
+        Normalize skipped any clip that already had a master, whatever its
+        source held by then, so a paid retake was thrown away: the re-export
+        succeeded and shipped the take it was meant to replace.
+        """
+        from waze_voice import cli
+        from waze_voice.steps import export
+
+        command = self._few("turn_left", "turn_right")
+        with (
+            mock.patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}, clear=False),
+            mock.patch.object(providers, "_request", return_value=self.audio) as request,
+            mock.patch.object(synth, "check_consent", return_value=None),
+        ):
+            self.assertEqual(cli.main(command), 0)
+            pack = paths.export_dir() / export.PACK_DIRNAME
+            before = media.duration_seconds(pack / "TurnLeft.mp3")
+            untouched = (paths.master_dir() / "turn_right.mp3").stat().st_mtime_ns
+            paid = request.call_count
+
+            clip = next(paths.synthesized_dir().glob("turn_left.*"))
+            media.run_ffmpeg(
+                ["-f", "lavfi", "-i", "sine=frequency=300:duration=3.5", "-ac", "1", str(clip)]
+            )
+            self.assertEqual(cli.main(command), 0)
+
+        self.assertEqual(request.call_count, paid, "the second run must not buy anything")
+        self.assertGreater(media.duration_seconds(pack / "TurnLeft.mp3"), before + 1.0)
+        # Only the clip that changed is redone.
+        self.assertEqual(
+            (paths.master_dir() / "turn_right.mp3").stat().st_mtime_ns,
+            untouched,
+        )
 
     def test_quickstart_without_a_voice_explains_how_to_pick_one(self) -> None:
         from waze_voice import cli

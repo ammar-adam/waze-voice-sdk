@@ -167,6 +167,7 @@ def measure_loudness(
     true_peak_db: float,
     loudness_range: float,
     pad_below_seconds: float = 3.0,
+    duration: float | None = None,
 ) -> Loudness:
     """Measure EBU R128 integrated loudness, padding short clips first.
 
@@ -177,10 +178,14 @@ def measure_loudness(
     gate at -70 LUFS plus the -10 LU relative gate), so the padding does not
     change the reported loudness of the speech itself. It only gives the
     measurement window enough material to run on.
+
+    Pass ``duration`` when the caller has already probed the file, to save a
+    second ffprobe.
     """
-    info = probe(path)
-    needs_pad = info.duration > 0 and info.duration < pad_below_seconds
-    pad_amount = max(0.0, pad_below_seconds - info.duration) + 0.5 if needs_pad else 0.0
+    if duration is None:
+        duration = probe(path).duration
+    needs_pad = duration > 0 and duration < pad_below_seconds
+    pad_amount = max(0.0, pad_below_seconds - duration) + 0.5 if needs_pad else 0.0
 
     filters = []
     if needs_pad:

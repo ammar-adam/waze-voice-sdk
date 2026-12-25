@@ -34,7 +34,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "scripts"))
 
-from stage_for_upload import DEFAULT_UPLOADER, stage  # noqa: E402
+from stage_for_upload import DEFAULT_UPLOADER, preset_is_newer, stage  # noqa: E402
 
 from waze_voice import packs, phrases, presets, providers  # noqa: E402
 
@@ -163,6 +163,18 @@ def quickstart(slug: str, *, force: bool) -> int:
     return run(*command, "--accept-voice-terms", *(["--force"] if force else []))
 
 
+def needs_full_rebuild(slug: str, audio: Path) -> bool:
+    """Whether to regenerate every clip, rather than only the missing ones.
+
+    Clips left by an interrupted build are already paid for, so they are kept
+    unless the preset (its lines, or the voice pick) changed after they were made.
+    """
+    count = len(list((audio / "synthesized").glob("*.mp3")))
+    if count == 0:
+        return True
+    return count < 43 and preset_is_newer(audio / "export" / "pack", slug)
+
+
 def build_one(entry: dict) -> dict:
     slug = entry["slug"]
     preset_path = REPO / "presets" / f"{slug}.json"
@@ -175,8 +187,7 @@ def build_one(entry: dict) -> dict:
     if not packs.exists(slug):
         packs.create(slug, label=entry.get("waze_name") or entry["name"])
     synth = REPO / "packs" / slug / "audio" / "synthesized"
-    fresh = len(list(synth.glob("*.mp3"))) < 43
-    if quickstart(slug, force=fresh):
+    if quickstart(slug, force=needs_full_rebuild(slug, synth.parent)):
         return {"status": "failed", "reason": "quickstart failed"}
     run("scripts/voice_consistency.py", slug, "--fix", "--takes", "3")
 

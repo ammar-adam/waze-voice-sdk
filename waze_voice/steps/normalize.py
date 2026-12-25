@@ -11,7 +11,9 @@ Short clips get special handling. See :func:`waze_voice.media.measure_loudness`.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +26,10 @@ from ..config import PipelineConfig
 # Residual error worth a second render. Well inside audibility, but tight enough
 # that every clip in a pack lands on the same level.
 _CORRECTION_THRESHOLD_LU = 0.3
+
+# Clips are independent and nearly all the time goes on waiting for ffmpeg, so
+# a few run side by side. Capped because each one spawns its own processes.
+_WORKERS = min(4, os.cpu_count() or 1)
 
 
 @dataclass
@@ -130,6 +136,96 @@ def _write_master(
     )
 
 
+@dataclass
+class _Mastered:
+    """What rendering one clip produced. Reported on the main thread."""
+
+    measured: media.Loudness | None = None
+    verified: media.Loudness | None = None
+    gain_db: float = 0.0
+    duration: float = 0.0
+    error: str = ""
+
+
+def _master_clip(
+    phrase: phrases_module.Phrase,
+    candidate: takes.ClipCandidate,
+    destination: Path,
+    *,
+    config: PipelineConfig,
+    work_dir: Path,
+) -> _Mastered:
+    """Trim, shape, level and verify one clip.
+
+    Runs on a worker thread, so it only touches files named after its own phrase
+    and leaves the manifest, the result and the console to the caller.
+    """
+    target = config.loudness.target_lufs
+
+    def measure(path: Path, duration: float | None = None) -> media.Loudness:
+        return media.measure_loudness(
+            path,
+            target_lufs=target,
+            true_peak_db=config.loudness.true_peak_db,
+            loudness_range=config.loudness.loudness_range,
+            pad_below_seconds=config.loudness.short_clip_seconds,
+            duration=duration,
+        )
+
+    try:
+        staged = work_dir / f"{phrase.id}.wav"
+        media.render(
+            candidate.path,
+            staged,
+            filters=_trim_chain(config),
+            sample_rate=config.audio.sample_rate,
+            channels=config.audio.channels,
+        )
+        trimmed_duration = media.duration_seconds(staged)
+
+        shaped = work_dir / f"{phrase.id}__shaped.wav"
+        media.render(
+            staged,
+            shaped,
+            filters=_shape_chain(config, trimmed_duration),
+            sample_rate=config.audio.sample_rate,
+            channels=config.audio.channels,
+        )
+
+        measured = measure(shaped)
+        if measured.is_silent:
+            return _Mastered(measured=measured)
+
+        gain_db = target - measured.integrated_lufs
+        _write_master(config, shaped, destination, gain_db)
+        # The corrective pass below changes the level, never the length.
+        duration = media.duration_seconds(destination)
+        verified = measure(destination, duration)
+
+        # MP3 encoding and the true-peak limiter can both nudge the result.
+        # One corrective pass closes the gap; without it the shortest
+        # prompts drift a couple of LU below everything else, which is
+        # exactly the inconsistency this step exists to prevent.
+        residual = target - verified.integrated_lufs
+        if abs(residual) > _CORRECTION_THRESHOLD_LU and not verified.is_silent:
+            gain_db += residual
+            _write_master(config, shaped, destination, gain_db)
+            verified = measure(destination, duration)
+    except media.MediaError as error:
+        return _Mastered(error=str(error))
+
+    return _Mastered(measured=measured, verified=verified, gain_db=gain_db, duration=duration)
+
+
+def _is_current(master: Path, source: Path) -> bool:
+    """Whether a master was made from the audio its source holds now.
+
+    A retake replaces the source clip under the same name. Skipping on existence
+    alone kept the old take in the pack, and nothing downstream could tell.
+    """
+    return master.is_file() and master.stat().st_mtime_ns >= source.stat().st_mtime_ns
+
+
 def run(
     *,
     config: PipelineConfig,
@@ -157,13 +253,8 @@ def run(
     result = NormalizeResult()
 
     target = config.loudness.target_lufs
-    measure_kwargs = {
-        "target_lufs": target,
-        "true_peak_db": config.loudness.true_peak_db,
-        "loudness_range": config.loudness.loudness_range,
-        "pad_below_seconds": config.loudness.short_clip_seconds,
-    }
 
+    jobs: list[tuple[phrases_module.Phrase, takes.ClipCandidate, Path]] = []
     for phrase in selected:
         destination = output_dir / phrase.filename
 
@@ -179,34 +270,27 @@ def run(
                 result.missing_optional.append(phrase.id)
             continue
 
-        if destination.is_file() and not force:
+        if not force and _is_current(destination, candidate.path):
             console.detail(f"skip (exists) {destination.name}")
             result.skipped.append(phrase.id)
             continue
 
-        try:
-            staged = work_dir / f"{phrase.id}.wav"
-            media.render(
-                candidate.path,
-                staged,
-                filters=_trim_chain(config),
-                sample_rate=config.audio.sample_rate,
-                channels=config.audio.channels,
-            )
-            trimmed_duration = media.duration_seconds(staged)
+        jobs.append((phrase, candidate, destination))
 
-            shaped = work_dir / f"{phrase.id}__shaped.wav"
-            media.render(
-                staged,
-                shaped,
-                filters=_shape_chain(config, trimmed_duration),
-                sample_rate=config.audio.sample_rate,
-                channels=config.audio.channels,
-            )
+    def master(job: tuple[phrases_module.Phrase, takes.ClipCandidate, Path]) -> _Mastered:
+        return _master_clip(*job, config=config, work_dir=work_dir)
 
-            measured = media.measure_loudness(shaped, **measure_kwargs)
-
-            if measured.is_silent:
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        # map() yields in submission order, so output and manifest stay in
+        # phrase order however the clips finish.
+        finished = pool.map(master, jobs)
+        for (phrase, candidate, destination), done in zip(jobs, finished, strict=True):
+            measured, verified = done.measured, done.verified
+            if measured is None:
+                console.error(f"{phrase.id}: {done.error}")
+                result.failures.append(phrase.id)
+                continue
+            if verified is None:
                 console.error(
                     f"{phrase.id}: {candidate.path.name} measures as silence "
                     f"({measured.integrated_lufs:.1f} LUFS). Check the timestamps."
@@ -214,67 +298,49 @@ def run(
                 result.failures.append(phrase.id)
                 continue
 
-            gain_db = target - measured.integrated_lufs
-            _write_master(config, shaped, destination, gain_db)
-            verified = media.measure_loudness(destination, **measure_kwargs)
+            deviation = abs(verified.integrated_lufs - target)
+            is_outlier = deviation > config.loudness.tolerance_lu
+            if is_outlier:
+                result.outliers.append(phrase.id)
 
-            # MP3 encoding and the true-peak limiter can both nudge the result.
-            # One corrective pass closes the gap; without it the shortest
-            # prompts drift a couple of LU below everything else, which is
-            # exactly the inconsistency this step exists to prevent.
-            residual = target - verified.integrated_lufs
-            if abs(residual) > _CORRECTION_THRESHOLD_LU and not verified.is_silent:
-                gain_db += residual
-                _write_master(config, shaped, destination, gain_db)
-                verified = media.measure_loudness(destination, **measure_kwargs)
-        except media.MediaError as error:
-            console.error(f"{phrase.id}: {error}")
-            result.failures.append(phrase.id)
-            continue
-
-        deviation = abs(verified.integrated_lufs - target)
-        is_outlier = deviation > config.loudness.tolerance_lu
-        if is_outlier:
-            result.outliers.append(phrase.id)
-
-        clip = NormalizedClip(
-            phrase_id=phrase.id,
-            path=destination,
-            input_lufs=measured.integrated_lufs,
-            output_lufs=verified.integrated_lufs,
-            output_true_peak_db=verified.true_peak_db,
-            gain_db=gain_db,
-            origin=candidate.origin,
-        )
-        result.normalized.append(clip)
-
-        record = manifest.record(phrase.id)
-        record.master_path = str(destination)
-        record.input_lufs = measured.integrated_lufs
-        record.output_lufs = verified.integrated_lufs
-        record.output_true_peak_db = verified.true_peak_db
-        record.gain_applied_db = gain_db
-        record.loudness_measured_on_padded = measured.measured_on_padded
-        record.duration_seconds = media.duration_seconds(destination)
-        if not record.origin:
-            record.origin = (
-                manifest_module.ORIGIN_SYNTHESIZED
-                if candidate.is_synthesized
-                else manifest_module.ORIGIN_EXTRACTED
+            clip = NormalizedClip(
+                phrase_id=phrase.id,
+                path=destination,
+                input_lufs=measured.integrated_lufs,
+                output_lufs=verified.integrated_lufs,
+                output_true_peak_db=verified.true_peak_db,
+                gain_db=done.gain_db,
+                origin=candidate.origin,
             )
-        if is_outlier:
-            record.add_warning(
-                f"Final loudness {verified.integrated_lufs:.1f} LUFS is "
-                f"{deviation:.1f} LU from the {target} LUFS target."
-            )
-        record.mark_stage("normalize")
+            result.normalized.append(clip)
 
-        flag = "  <-- outlier" if is_outlier else ""
-        console.ok(
-            f"{destination.name:<28} {measured.integrated_lufs:>7.1f} -> "
-            f"{verified.integrated_lufs:>6.1f} LUFS  (gain {gain_db:+.1f} dB, "
-            f"TP {verified.true_peak_db:+.1f} dB, from {candidate.origin}){flag}"
-        )
+            record = manifest.record(phrase.id)
+            record.master_path = str(destination)
+            record.input_lufs = measured.integrated_lufs
+            record.output_lufs = verified.integrated_lufs
+            record.output_true_peak_db = verified.true_peak_db
+            record.gain_applied_db = done.gain_db
+            record.loudness_measured_on_padded = measured.measured_on_padded
+            record.duration_seconds = done.duration
+            if not record.origin:
+                record.origin = (
+                    manifest_module.ORIGIN_SYNTHESIZED
+                    if candidate.is_synthesized
+                    else manifest_module.ORIGIN_EXTRACTED
+                )
+            if is_outlier:
+                record.add_warning(
+                    f"Final loudness {verified.integrated_lufs:.1f} LUFS is "
+                    f"{deviation:.1f} LU from the {target} LUFS target."
+                )
+            record.mark_stage("normalize")
+
+            flag = "  <-- outlier" if is_outlier else ""
+            console.ok(
+                f"{destination.name:<28} {measured.integrated_lufs:>7.1f} -> "
+                f"{verified.integrated_lufs:>6.1f} LUFS  (gain {done.gain_db:+.1f} dB, "
+                f"TP {verified.true_peak_db:+.1f} dB, from {candidate.origin}){flag}"
+            )
 
     manifest.save()
     changed = phrases_module.set_statuses(
