@@ -171,6 +171,26 @@ class PackPathResolutionTests(unittest.TestCase):
         paths.set_active_pack("narrator")
         self.assertEqual(paths.phrases_path(), pack.phrases_path)
 
+    def test_pipeline_override_is_used_when_present(self) -> None:
+        """Listed by `pack show` as an override, but never actually loaded."""
+        from waze_voice import cli
+
+        pack = packs.create("narrator")
+        paths.set_active_pack("narrator")
+        self.assertEqual(paths.pipeline_config_path(), paths.config_dir() / "pipeline.json")
+
+        (pack.root / "pipeline.json").write_text(
+            '{"loudness": {"target_lufs": -20.0}}', encoding="utf-8"
+        )
+        self.assertEqual(config_module.load().loudness.target_lufs, -20.0)
+
+        # And through the CLI, which has to pick the pack before loading config.
+        paths.set_active_pack(None)
+        seen = mock.Mock(return_value=0)
+        with mock.patch.dict(cli.COMMANDS, {"validate": seen}):
+            cli.main(["validate", "--pack", "narrator", "--quiet"])
+        self.assertEqual(seen.call_args.args[1].loudness.target_lufs, -20.0)
+
     def test_sources_come_from_the_pack(self) -> None:
         pack = packs.create("narrator")
         paths.set_active_pack("narrator")
